@@ -4,9 +4,7 @@ A small command-line tool that scans your music library for **missing album art*
 
 HiveCheck only reads your files. It never changes, moves or deletes anything.
 
-![A HiveCheck report: every album drawn as a spine on a shelf, colored by how much work it needs, with filters on the left and the albums to fix listed on the right](screenshots/report.png)
-
-*An example report. The library in the picture is made up.*
+![A HiveCheck report for a 2,115-track library: every album drawn as a spine on a shelf, colored by how much work it needs, with filters on the left and the albums to fix listed on the right](screenshots/report.png)
 
 ## What it checks
 
@@ -44,6 +42,10 @@ That's it. Nothing else to install: the one library HiveCheck uses ([wahwah](htt
 
 **The easy way:** drag your music folder onto **`HiveCheck.cmd`**. You can also double-click it and paste the folder path (Shift + right-click the folder, then *Copy as path*).
 
+A window shows the scan's progress, then a summary of what it found and the albums to look at first.
+
+![The HiveCheck window after a scan: 2,115 tracks in 924 albums, a count of albums for each check, and the ten albums to look at first](screenshots/terminal.png)
+
 The report opens in your browser when the scan is done, and is saved next to HiveCheck as **`HiveCheck report.html`**. At the top, every album in your library is drawn as a spine on a shelf, A to Z, colored by how much work it needs. Click a colored spine to jump to that album. Below the shelf you can:
 
 - pick a kind of problem to show only those albums, with a tip on how to fix it,
@@ -51,6 +53,8 @@ The report opens in your browser when the scan is done, and is saved next to Hiv
 - hide the heads-ups to focus on real problems,
 - copy an album's folder path to find it quickly,
 - tick albums off as **Done** as you fix them. The report remembers them in your browser, and can hide them.
+
+![The report showing only album artist problems, with a tip on how to fix them and the list of files that need fixing opened under one album](screenshots/filter.png)
 
 **From a terminal**, for more options:
 
