@@ -18,7 +18,7 @@ module HiveCheck
     Check.new(id: :partial_art, severity: :warning, title: "Art missing on some tracks",
       fix: "Select all of the album's tracks in the tag editor and give them the same cover, or save a cover.jpg in the folder."),
     Check.new(id: :small_art, severity: :warning, title: "Low-resolution art",
-      fix: "Replace it with a bigger image. 600px or more looks sharp in MusicBee and on Discord."),
+      fix: "Replace it with a bigger image. 500px or more looks sharp in MusicBee and on Discord."),
     Check.new(id: :missing_album, severity: :warning, title: "Missing album name",
       fix: "Give these tracks an album name, or MusicBee files them under an empty album."),
     Check.new(id: :placeholder, severity: :warning, title: "Placeholder tags",
@@ -47,7 +47,7 @@ module HiveCheck
 
   # Runs every check on an album and stores the issues on it.
   class Checker
-    PLACEHOLDER = /\A(?:unknown(?: artist| album| title)?|<unknown>|\[unknown\]|(?:audio\s*)?track\s*\d{1,3}|untitled album|new album|artist|album|title)\z/i
+    PLACEHOLDER = /\A(?:unknown(?: artist| album| title)?|<unknown>|\[unknown\]|(?:audio\s*)?track\s*\d{1,3}|untitled album|new album)\z/i
     FILENAME_TITLE = [
       /\.(?:mp3|flac|m4a|ogg|opus|wav|wma|aac|ape)\z/i, # extension left in
       /\A\d{1,3}\s*[-_.)]\s+\S/,                          # "01 - Song", "01. Song"
@@ -56,7 +56,7 @@ module HiveCheck
     ].freeze
     FEAT = /\s+(?:feat\.?|ft\.?|featuring)\s+/i
 
-    def initialize(min_art: 500, skip: [])
+    def initialize(min_art: 400, skip: [])
       @min_art = min_art
       @skip = skip
     end
@@ -137,7 +137,7 @@ module HiveCheck
       return unless best && best.shortest_side < @min_art
 
       where = best.source == :embedded ? "embedded" : "in the folder as #{File.basename(best.source.to_s)}"
-      album.add(:small_art, "Biggest cover is only #{best.size_label} (#{where}). Aim for at least #{@min_art}px")
+      album.add(:small_art, "Biggest cover is only #{best.size_label} (#{where})")
     end
 
     def check_album_artist(album, tracks)
@@ -168,7 +168,7 @@ module HiveCheck
     def check_album_names_across(albums)
       named = albums.select { |a| a.readable_tracks.any?(&:album) }
       named.combination(2).each do |a, b|
-        next unless similar_names?(a.name, b.name)
+        next unless a.artist.casecmp?(b.artist) && similar_names?(a.name, b.name)
 
         message = "This folder also has tracks tagged \"%s\""
         a.add(:album_name_mismatch, format(message, b.name))
@@ -182,10 +182,9 @@ module HiveCheck
       return false if a.empty? || b.empty?
       return true if a == b
 
+      # "Kid A" and "Kid A (Disc 2)", but not "Led Zeppelin III" and "IV" or "VeggieTunes" and "VeggieTunes 2"
       short, long = [a, b].sort_by(&:length)
-      return true if long.start_with?(short) && long.delete_prefix(short).match?(/\A(?:disc|disk|cd|part|pt)?\d{1,2}\z/)
-
-      short.length >= 6 && levenshtein(a, b) <= 2
+      long.start_with?(short) && long.delete_prefix(short).match?(/\A(?:disc|disk|cd)\d{1,2}\z/)
     end
 
     def loose(name)
@@ -218,9 +217,13 @@ module HiveCheck
       discs.sort.each do |disc, disc_tracks|
         on_disc = discs.size > 1 ? " on disc #{disc}" : ""
         numbers = disc_tracks.map(&:track).compact
-        numbers.tally.select { |_, n| n > 1 }.keys.sort.each do |number|
-          dupes = disc_tracks.select { |t| t.track == number }
-          album.add(:track_numbers, "Track #{number}#{on_disc} is used by #{dupes.size} songs", files: dupes)
+        duplicates = numbers.tally.select { |_, n| n > 1 }.keys.sort
+        unless duplicates.empty?
+          files = disc_tracks.select { |t| duplicates.include?(t.track) }
+          listed = duplicates.size == 1 ? "Track #{duplicates.first}" : "Tracks #{duplicates.join(", ")}"
+          verb = duplicates.size == 1 ? "is" : "are each"
+          hint = tracks.none?(&:disc) && duplicates.size > 1 ? ". If it's a multi-disc album, the disc numbers are missing" : ""
+          album.add(:track_numbers, "#{listed}#{on_disc} #{verb} used by more than one song#{hint}", files: files)
         end
         next if numbers.empty?
 
@@ -228,7 +231,8 @@ module HiveCheck
         next if highest > 99
 
         gaps = (1..highest).to_a - numbers
-        next if gaps.empty?
+        # keeping a few favourites from an album is normal; only flag albums that are mostly there
+        next if gaps.empty? || numbers.uniq.size < highest * 0.6
 
         detail = gaps.size <= 6 ? "Missing track#{"s" if gaps.size > 1} #{gaps.join(", ")}" : "Only #{numbers.uniq.size} of #{highest} tracks"
         album.add(:missing_tracks, "#{detail}#{on_disc}")
@@ -244,18 +248,6 @@ module HiveCheck
         "#{part} of #{whole} tracks"
       end
       verb ? "#{phrase} #{part == 1 ? "has" : "have"}" : phrase
-    end
-
-    def levenshtein(a, b)
-      previous = (0..b.length).to_a
-      a.each_char.with_index(1) do |char_a, i|
-        current = [i]
-        b.each_char.with_index(1) do |char_b, j|
-          current << [current[j - 1] + 1, previous[j] + 1, previous[j - 1] + (char_a == char_b ? 0 : 1)].min
-        end
-        previous = current
-      end
-      previous.last
     end
   end
 end

@@ -6,7 +6,7 @@ module HiveCheck
       @argv = argv.dup
       @out = out
       @err = err
-      @options = { html: "hivecheck-report.html", csv: nil, min_art: 500, skip: [], open: true, color: out.tty? }
+      @options = { html: "hivecheck-report.html", csv: nil, min_art: 400, skip: [], open: true, color: out.tty? }
     end
 
     def run
@@ -59,7 +59,7 @@ module HiveCheck
         o.separator ""
         o.on("-o", "--output FILE", "Where to save the HTML report (default: hivecheck-report.html)") { |v| @options[:html] = v }
         o.on("--csv FILE", "Also save every issue as a spreadsheet (CSV)") { |v| @options[:csv] = v }
-        o.on("--min-art PIXELS", Integer, "Covers smaller than this are flagged (default: 500)") { |v| @options[:min_art] = v }
+        o.on("--min-art PIXELS", Integer, "Covers smaller than this are flagged (default: 400)") { |v| @options[:min_art] = v }
         o.on("--skip CHECKS", Array, "Checks to leave out, e.g. no_genre,no_year (see --list-checks)") do |v|
           @options[:skip] = v.map { |id| id.strip.tr("-", "_").to_sym }
         end

@@ -20,7 +20,7 @@ module HiveCheck
     IMAGES = %w[jpg jpeg png gif webp bmp].freeze
     SKIP_DIRS = ["$RECYCLE.BIN", "System Volume Information"].freeze
 
-    def initialize(roots, min_art: 500, skip: [], progress: nil)
+    def initialize(roots, min_art: 400, skip: [], progress: nil)
       @roots = roots
       @checker = Checker.new(min_art: min_art, skip: skip)
       @progress = progress
