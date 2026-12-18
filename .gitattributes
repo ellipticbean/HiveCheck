@@ -1,0 +1,13 @@
+* text=auto
+*.cmd text eol=crlf
+*.mp3 binary
+*.flac binary
+*.m4a binary
+*.opus binary
+*.ogg binary
+*.ape binary
+*.jpg binary
+*.png binary
+*.gif binary
+*.bmp binary
+*.webp binary
