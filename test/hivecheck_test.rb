@@ -87,8 +87,9 @@ class ScanTest < Minitest::Test
   end
 
   def test_folder_art_counts_but_small_art_is_flagged
-    assert_equal %i[missing_tracks small_art track_numbers], checks("In Rainbows")
-    assert_match(/Missing tracks 3, 4, 5/, album("In Rainbows").issues.find { |i| i.check.id == :missing_tracks }.message)
+    # 2 of 5 tracks: kept favourites, so no "gaps" heads-up
+    assert_equal %i[small_art track_numbers], checks("In Rainbows")
+    assert_match(/300x300 \(in the folder as cover.jpg\)/, album("In Rainbows").issues.find { |i| i.check.id == :small_art }.message)
   end
 
   def test_compilation
@@ -97,7 +98,8 @@ class ScanTest < Minitest::Test
   end
 
   def test_messy_rip
-    assert_equal %i[filename_title no_genre no_year partial_art placeholder small_art track_numbers whitespace], checks("Unsorted Rip")
+    # its 400x400 cover is fine at the default threshold
+    assert_equal %i[filename_title no_genre no_year partial_art placeholder track_numbers whitespace], checks("Unsorted Rip")
     assert_equal "The Band", album("Unsorted Rip").artist
   end
 
@@ -109,7 +111,7 @@ class ScanTest < Minitest::Test
   def test_multi_disc
     messages = album("Double Album").issues.map(&:message)
     assert_includes messages, "The album has several discs, but 1 of 4 tracks has no disc number"
-    assert_includes messages, "Track 2 on disc 1 is used by 2 songs"
+    assert_includes messages, "Track 2 on disc 1 is used by more than one song"
   end
 
   def test_missing_tags_and_unreadable_files
@@ -129,6 +131,59 @@ class ScanTest < Minitest::Test
   def test_min_art_option
     result = HiveCheck::Scanner.new([LIBRARY], min_art: 200).run
     refute(result.albums.any? { |a| a.issues.any? { |i| i.check.id == :small_art } })
+    strict = HiveCheck::Scanner.new([LIBRARY], min_art: 500).run
+    assert(strict.albums.find { |a| a.name == "Unsorted Rip" }.issues.any? { |i| i.check.id == :small_art })
+  end
+end
+
+# Rules tuned on a real 2,000-track library, using made-up tracks
+class CheckerRulesTest < Minitest::Test
+  def track(path, **tags)
+    t = HiveCheck::Track.new(path)
+    { artist: "Band", albumartist: "Band", album: "Album", title: File.basename(path), year: "2000", genre: "Rock" }.merge(tags).each do |key, value|
+      t.instance_variable_set("@#{key}", value)
+      t.raw[key] = value if HiveCheck::Track::TEXT_FIELDS.include?(key)
+    end
+    t.instance_variable_set(:@images, [HiveCheck::Image.new(width: 600, height: 600, digest: "same", type: :cover_front, source: :embedded)])
+    t
+  end
+
+  def check(*tracks)
+    albums = tracks.group_by { |t| t.album.to_s.downcase }.map { |_, group| HiveCheck::Album.new("/music/x", group, []) }
+    HiveCheck::Checker.new.check_folder(albums)
+    albums.flat_map { |a| a.issues.map { |i| [i.check.id, i.message] } }
+  end
+
+  def test_a_few_favourites_from_an_album_are_not_gaps
+    issues = check(track("a", track: 3, track_total: 13), track("b", track: 7, track_total: 13))
+    assert_empty issues
+  end
+
+  def test_mostly_complete_album_reports_the_gap
+    issues = check(*[1, 2, 3, 5].map { |n| track("t#{n}", track: n, track_total: 5) })
+    assert_includes issues, [:missing_tracks, "Missing track 4"]
+  end
+
+  def test_numbered_sequels_are_not_misspellings
+    issues = check(track("a", album: "Led Zeppelin III"), track("b", album: "Led Zeppelin IV"),
+      track("c", album: "VeggieTunes"), track("d", album: "VeggieTunes 2"))
+    refute(issues.any? { |id, _| id == :album_name_mismatch })
+  end
+
+  def test_similar_names_by_different_artists_are_fine
+    issues = check(track("a", album: "Paradise", artist: "Sturgill Simpson", albumartist: nil),
+      track("b", album: "Parade", artist: "Prince", albumartist: nil))
+    refute(issues.any? { |id, _| id == :album_name_mismatch })
+  end
+
+  def test_punctuation_difference_is_a_misspelling
+    issues = check(track("a", album: "Lola Versus Powerman, Part One"), track("b", album: "Lola Versus Powerman Part One"))
+    assert_equal 2, issues.count { |id, _| id == :album_name_mismatch }
+  end
+
+  def test_duplicate_numbers_without_discs_hint_at_missing_disc_numbers
+    issues = check(*%w[1.01 1.02 2.01 2.02].map { |name| track(name, track: name.split(".").last.to_i) })
+    assert_includes issues, [:track_numbers, "Tracks 1, 2 are each used by more than one song. If it's a multi-disc album, the disc numbers are missing"]
   end
 end
 
@@ -143,6 +198,10 @@ class ReportTest < Minitest::Test
     assert_equal 25, data["tracks"]
     assert_equal 8, data["problemAlbums"].size
     refute_includes html[%r{id="data">(.*?)</script>}m, 1], "</"
+    assert_equal 11, data["shelf"].size
+    flagged = data["shelf"].select { |entry| entry[4] >= 0 }
+    assert_equal 8, flagged.size
+    flagged.each { |entry| assert_equal entry[1], data["problemAlbums"][entry[4]]["name"] }
   end
 
   def test_csv_report

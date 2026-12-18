@@ -2,7 +2,8 @@
 
 module HiveCheck
   module Reports
-    # A single self-contained HTML page: summary, filters, search, and every album that needs work.
+    # A single self-contained HTML page. The whole library is drawn as a shelf of album
+    # spines at the top; below it, the albums that need work, as a checklist.
     class Html
       def initialize(result)
         @result = result
@@ -25,18 +26,20 @@ module HiveCheck
 
       def data
         r = @result
+        problems = r.albums_with_issues
+        index = problems.each_with_index.to_h { |album, i| [album.object_id, i] }
         {
           version: VERSION,
           generated: Time.now.strftime("%B %-d, %Y at %-I:%M %p"),
           roots: r.roots.map { |root| HiveCheck.display_path(root) },
           tracks: r.track_count,
           albums: r.albums.size,
-          seconds: r.seconds.round(1),
+          seconds: r.seconds.round,
           unsupported: r.unsupported,
           checks: CHECKS.values.map do |c|
-            { id: c.id, title: c.title, severity: c.severity, label: SEVERITY_LABEL[c.severity], fix: c.fix }
+            { id: c.id, title: c.title, severity: c.severity, fix: c.fix }
           end,
-          problemAlbums: r.albums_with_issues.map do |album|
+          problemAlbums: problems.map do |album|
             {
               artist: album.artist,
               name: album.name,
@@ -48,7 +51,17 @@ module HiveCheck
               end,
             }
           end,
+          # Every album A to Z, for the shelf: [artist, album, tracks, worst severity or nil, index in problemAlbums or -1]
+          shelf: r.albums.sort_by { |a| [shelf_key(a.artist), shelf_key(a.name)] }.map do |album|
+            worst = album.issues.min_by { |i| SEVERITY_RANK[i.severity] }&.severity
+            [album.artist, album.name, album.tracks.size, worst, index.fetch(album.object_id, -1)]
+          end,
         }
+      end
+
+      # Sort the way a record shop would: ignore case, punctuation and a leading "The".
+      def shelf_key(text)
+        text.to_s.downcase.sub(/\A(?:the|a|an)\s+/, "").gsub(/[^\p{Alnum}\s]/, "")
       end
 
       # Data goes inside a <script> tag, so nothing in it may close that tag early.
@@ -69,109 +82,151 @@ module HiveCheck
         <title>%%TITLE%%</title>
         <style>
           :root {
-            --bg: #131210; --surface: #1c1a17; --surface-2: #24211d; --border: #34302a;
-            --text: #eee8de; --muted: #a59d90; --honey: #f5bf45;
-            --error: #f0605a; --warning: #f0913a; --info: #6fa8c8; --good: #7cc68a;
-            --radius: 12px;
+            --paper: #e6e9ec; --sheet: #f3f5f7; --ink: #1c2128; --ink-2: #545d69; --rule: #c4cad2;
+            --rack: #2a2521; --ledge: #5c4c3f;
+            --problem: #c2352b; --fix: #c7861a; --note: #7a8794; --link: #1d5ba6;
+            --type: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", Arial, sans-serif;
+            --type-narrow: "Bahnschrift SemiCondensed", "DIN Condensed", "Roboto Condensed", "Arial Narrow", Arial, sans-serif;
           }
           * { box-sizing: border-box; }
-          body { margin: 0; background: var(--bg); color: var(--text);
-            font: 15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; }
-          .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 20px 64px; }
-          header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-          .brand { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
-          .brand span { color: var(--honey); }
-          .meta { color: var(--muted); font-size: 13px; }
-          .meta code { color: var(--text); }
-          code, .mono { font-family: Consolas, "Cascadia Mono", ui-monospace, monospace; font-size: 12.5px; }
-          .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 24px 0; }
-          .tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
-          .tile b { display: block; font-size: 26px; font-weight: 700; }
-          .tile small { color: var(--muted); }
-          .tile.good b { color: var(--good); } .tile.bad b { color: var(--honey); }
-          .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-bottom: 18px; }
-          .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
-          .legend { float: right; text-transform: none; letter-spacing: 0; font-weight: 400; display: inline-flex; gap: 6px; align-items: center; }
-          .legend .dot { margin-left: 8px; }
-          .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-          .chip { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); background: var(--surface-2);
-            color: var(--text); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13.5px; cursor: pointer; }
-          .chip:hover { border-color: #4a443b; }
-          .chip[aria-pressed="true"] { border-color: var(--honey); background: #2d2618; }
-          .chip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
-          .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
-          .dot.error { background: var(--error); } .dot.warning { background: var(--warning); } .dot.info { background: var(--info); }
-          .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 4px 0 16px; }
-          .toolbar input[type=search] { flex: 1; min-width: 220px; background: var(--surface); border: 1px solid var(--border);
-            color: var(--text); border-radius: 10px; padding: 10px 14px; font: inherit; }
-          .toolbar input[type=search]:focus { outline: 2px solid var(--honey); outline-offset: -1px; }
-          .toolbar select, .toolbar label { background: var(--surface); border: 1px solid var(--border); color: var(--text);
-            border-radius: 10px; padding: 9px 12px; font: inherit; font-size: 14px; }
-          .toolbar label { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
-          .count { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
-          .album { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 12px; overflow: hidden; }
-          .album-head { display: flex; justify-content: space-between; gap: 12px; padding: 14px 16px 10px; align-items: flex-start; }
-          .album-title { font-weight: 650; font-size: 16px; }
-          .album-artist { color: var(--muted); }
-          .folder { display: flex; gap: 8px; align-items: center; padding: 0 16px 10px; color: var(--muted); min-width: 0; }
-          .folder code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-          .copy { background: none; border: 1px solid var(--border); color: var(--muted); border-radius: 6px; font-size: 12px; padding: 2px 8px; cursor: pointer; flex: none; }
-          .copy:hover { color: var(--text); border-color: #4a443b; }
-          .badges { display: flex; gap: 6px; flex: none; }
-          .badge { font-size: 12px; border-radius: 999px; padding: 2px 9px; font-weight: 600; }
-          .badge.error { background: #3a1f1d; color: #ff9a94; } .badge.warning { background: #3a2a18; color: #ffbd7a; } .badge.info { background: #1b2a33; color: #a5cde3; }
-          .issues { border-top: 1px solid var(--border); }
-          .issue { display: grid; grid-template-columns: 9px 1fr; gap: 12px; padding: 10px 16px; border-top: 1px solid #26231f; }
-          .issue:first-child { border-top: 0; }
-          .issue .dot { margin-top: 7px; }
-          .issue b { font-weight: 600; }
-          .issue .msg { color: #d6cfc3; }
-          .issue a { color: var(--muted); font-size: 12.5px; margin-left: 6px; }
-          details { margin-top: 4px; color: var(--muted); font-size: 13px; }
-          details ul { margin: 6px 0 0; padding-left: 18px; }
-          summary { cursor: pointer; }
-          .empty { text-align: center; color: var(--muted); padding: 48px 0; }
-          .fixes dt { font-weight: 600; display: flex; gap: 8px; align-items: center; margin-top: 12px; }
-          .fixes dd { margin: 2px 0 0 17px; color: #d6cfc3; }
-          .more { display: block; margin: 16px auto 0; background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
-            border-radius: 10px; padding: 10px 18px; font: inherit; cursor: pointer; }
-          footer { color: var(--muted); font-size: 12.5px; margin-top: 32px; text-align: center; }
-          @media (max-width: 720px) { .tiles { grid-template-columns: repeat(2, 1fr); } .album-head { flex-direction: column; } }
+          html { background: var(--paper); }
+          body { margin: 0; color: var(--ink); font: 15px/1.45 var(--type); }
+          a { color: var(--link); }
+          button, input, select { font: inherit; color: inherit; }
+          :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+          [hidden] { display: none !important; }
+
+          .page { max-width: 1160px; margin: 0 auto; padding: 22px 24px 56px; }
+          .bar { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+          .brand { font-weight: 700; font-size: 17px; }
+          .search { width: min(380px, 100%); padding: 8px 12px; border: 1px solid var(--rule); background: var(--sheet); border-radius: 3px; }
+          .search:focus { border-color: var(--link); }
+          h1 { font-family: var(--type-narrow); font-weight: 700; font-size: 46px; line-height: 1.05; margin: 28px 0 6px; overflow-wrap: anywhere; }
+          .lede { margin: 0 0 22px; color: var(--ink-2); font-size: 16px; max-width: 70ch; }
+          .lede strong { color: var(--ink); font-weight: 600; }
+
+          /* The shelf: every album as a spine, A to Z */
+          .rack { background: var(--rack); padding: 14px 14px 10px; border-radius: 2px; }
+          .spines { --h: 46px; --gap: 10px; --unit: 1px;
+            display: flex; flex-wrap: wrap; align-content: flex-start; column-gap: 1px; row-gap: var(--gap); padding-bottom: 4px;
+            background: repeating-linear-gradient(to bottom, transparent 0 var(--h), var(--ledge) var(--h) calc(var(--h) + 4px), transparent calc(var(--h) + 4px) calc(var(--h) + var(--gap))); }
+          .spine { display: block; height: var(--h); width: calc(var(--w) * var(--unit)); border-radius: 1px 1px 0 0; }
+          .spine.has { cursor: pointer; }
+          .spine.error { background: var(--problem); }
+          .spine.warning { background: var(--fix); }
+          .spine.info { background: #6f7b88; }
+          .spine.c0 { background: #353c44; } .spine.c1 { background: #3f4750; }
+          .spine.c2 { background: #2f353c; } .spine.c3 { background: #464f59; }
+          .spine.found { box-shadow: 0 0 0 2px #fff; position: relative; z-index: 1; }
+          @media (prefers-reduced-motion: no-preference) {
+            .spine.has { transition: transform .12s; }
+            .spine.has:hover { transform: translateY(-4px); }
+          }
+          .key { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 18px; margin: 10px 0 34px; color: var(--ink-2); font-size: 14px; }
+          .key span { display: inline-flex; align-items: center; gap: 6px; margin-right: 16px; }
+          .sw { width: 9px; height: 15px; display: inline-block; border-radius: 1px; flex: none; }
+
+          .work { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 36px; align-items: start; }
+          .filters { position: sticky; top: 14px; max-height: calc(100vh - 28px); overflow: auto; padding: 2px 2px 2px 10px; margin-left: -10px; }
+          .filters h2 { font-size: 15px; margin: 0 0 6px; }
+          .filter-toggle { display: none; }
+          .filters h3 { font-size: 13.5px; font-weight: 600; color: var(--ink-2); margin: 16px 0 4px; display: flex; gap: 7px; align-items: center; }
+          .filters ul { list-style: none; margin: 0; padding: 0; }
+          .pick { width: calc(100% + 8px); display: flex; justify-content: space-between; gap: 10px; text-align: left; border: 0; background: none;
+            padding: 4px 8px; margin-left: -8px; cursor: pointer; border-radius: 2px; }
+          .pick:hover { background: var(--sheet); }
+          .pick[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
+          .pick .n { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+          .pick[aria-pressed="true"] .n { color: #c9d0d8; }
+          .tip { margin: 14px 0 0; padding: 10px 12px; background: var(--sheet); border-left: 3px solid var(--link); font-size: 14px; }
+          .tip strong { display: block; margin-bottom: 2px; }
+          .options { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--rule); display: grid; gap: 8px; font-size: 14px; }
+          .options label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+          .options select { padding: 4px 6px; border: 1px solid var(--rule); background: var(--sheet); border-radius: 3px; }
+
+          .count { color: var(--ink-2); margin: 0 0 6px; font-size: 14px; }
+          .albums { border-top: 2px solid var(--ink); }
+          .album { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; padding: 14px 0 14px 14px; border-bottom: 1px solid var(--rule); border-left: 4px solid transparent; }
+          .album.error { border-left-color: var(--problem); }
+          .album.warning { border-left-color: var(--fix); }
+          .album.info { border-left-color: var(--note); }
+          .album h3 { font-family: var(--type-narrow); font-size: 21px; font-weight: 600; margin: 0; line-height: 1.2; overflow-wrap: anywhere; }
+          .by { margin: 0; color: var(--ink-2); }
+          .done { grid-row: 1 / 3; grid-column: 2; align-self: start; display: flex; gap: 6px; align-items: center; font-size: 14px; color: var(--ink-2); cursor: pointer; padding: 3px 4px 0 0; }
+          .done input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
+          .issues { grid-column: 1 / -1; list-style: none; margin: 8px 0 0; padding: 0; }
+          .issues > li { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 8px; padding: 3px 0; }
+          .issues > li::before { content: ""; width: 8px; height: 8px; margin-top: 6px; border-radius: 1px; background: var(--note); }
+          .issues > li.error::before { background: var(--problem); }
+          .issues > li.warning::before { background: var(--fix); }
+          .issues strong { font-weight: 600; }
+          .issues details { color: var(--ink-2); font-size: 14px; }
+          .issues summary { cursor: pointer; width: fit-content; }
+          .issues details ul { margin: 4px 0 2px; padding-left: 18px; }
+          .where { grid-column: 1 / -1; display: flex; gap: 12px; align-items: baseline; margin: 6px 0 0; color: var(--ink-2); font-size: 13.5px; font-weight: 300; min-width: 0; }
+          .where span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .copy { border: 0; background: none; padding: 0; color: var(--link); text-decoration: underline; cursor: pointer; flex: none; font-size: 13.5px; font-weight: 400; }
+          .album.is-done { opacity: .55; }
+          .album.is-done .issues, .album.is-done .where { display: none; }
+          .album.is-done h3 { text-decoration: line-through; }
+          .empty { padding: 40px 0; color: var(--ink-2); }
+          .more { margin: 18px 0 0; padding: 8px 16px; border: 1px solid var(--ink); background: none; border-radius: 3px; cursor: pointer; }
+          .more:hover { background: var(--sheet); }
+          footer { margin-top: 48px; padding-top: 12px; border-top: 1px solid var(--rule); color: var(--ink-2); font-size: 13.5px; }
+
+          @media (max-width: 820px) {
+            .page { padding: 16px 16px 40px; }
+            .work { grid-template-columns: 1fr; gap: 24px; }
+            .filters { position: static; max-height: none; margin: 0; padding: 0; }
+            .filter-toggle { display: block; width: 100%; text-align: left; padding: 9px 12px; border: 1px solid var(--rule); background: var(--sheet); border-radius: 3px; cursor: pointer; }
+            .filters:not(.open) .filter-body { display: none; }
+            .filters.open .filter-body { margin-top: 16px; }
+            h1 { font-size: 34px; }
+            .bar { flex-wrap: wrap; }
+            .search { width: 100%; }
+            .rack { padding: 10px 10px 6px; }
+            .spines { --h: 26px; --gap: 7px; --unit: .6px; }
+          }
         </style>
         </head>
         <body>
-        <div class="wrap">
-          <header>
-            <div>
-              <div class="brand">Hive<span>Check</span></div>
-              <div class="meta" id="meta"></div>
-            </div>
-          </header>
-
-          <div class="tiles" id="tiles"></div>
-
-          <div class="panel">
-            <h2>What was found <span class="legend"><span class="dot error"></span>problem <span class="dot warning"></span>worth fixing <span class="dot info"></span>heads-up</span></h2>
-            <div class="chips" id="checks"></div>
+        <div class="page">
+          <div class="bar">
+            <div class="brand">HiveCheck</div>
+            <input class="search" type="search" id="search" placeholder="Find an album, artist or folder" aria-label="Find an album, artist or folder">
           </div>
 
-          <div class="toolbar">
-            <input type="search" id="search" placeholder="Search artist, album or folder" aria-label="Search">
-            <select id="sort" aria-label="Sort albums">
-              <option value="rank">Most serious first</option>
-              <option value="artist">Artist A-Z</option>
-              <option value="issues">Most issues first</option>
-            </select>
-            <label><input type="checkbox" id="hideInfo"> Hide heads-ups</label>
-          </div>
+          <h1 id="heading"></h1>
+          <p class="lede" id="lede"></p>
 
-          <div class="count" id="count"></div>
-          <div id="albums"></div>
-          <button class="more" id="more" hidden>Show more albums</button>
+          <div class="rack" aria-hidden="true"><div class="spines" id="spines"></div></div>
+          <div class="key" id="key"></div>
 
-          <div class="panel fixes" style="margin-top:28px">
-            <h2>How to fix each one</h2>
-            <dl id="fixes"></dl>
+          <div class="work">
+            <aside class="filters" id="filters" aria-label="Filters">
+              <button class="filter-toggle" type="button" id="filterToggle" aria-expanded="false" aria-controls="filterBody">Filter and sort</button>
+              <div class="filter-body" id="filterBody">
+              <h2>Show</h2>
+              <ul><li><button class="pick" type="button" id="all" aria-pressed="true"><span>Everything to look at</span><span class="n" id="allCount"></span></button></li></ul>
+              <div id="groups"></div>
+              <div id="tip"></div>
+              <div class="options">
+                <label><input type="checkbox" id="showNotes" checked> Include heads-ups</label>
+                <label><input type="checkbox" id="hideDone"> Hide albums marked done</label>
+                <label>Order <select id="sort">
+                  <option value="rank">Most serious first</option>
+                  <option value="artist">Artist, A to Z</option>
+                  <option value="issues">Most issues first</option>
+                </select></label>
+              </div>
+              </div>
+            </aside>
+
+            <main>
+              <p class="count" id="count" aria-live="polite"></p>
+              <div class="albums" id="albums"></div>
+              <button class="more" id="more" type="button" hidden>Show more albums</button>
+            </main>
           </div>
 
           <footer id="footer"></footer>
@@ -182,55 +237,95 @@ module HiveCheck
         (() => {
           const data = JSON.parse(document.getElementById("data").textContent);
           const checks = Object.fromEntries(data.checks.map(c => [c.id, c]));
+          const rank = { error: 0, warning: 1, info: 2 };
+          const groupNames = { error: "Problems", warning: "Worth fixing", info: "Heads-ups" };
+          const colorVar = { error: "var(--problem)", warning: "var(--fix)", info: "var(--note)" };
+          const $ = id => document.getElementById(id);
           const el = (tag, props = {}, ...children) => {
             const node = Object.assign(document.createElement(tag), props);
             for (const child of children) if (child != null) node.append(child);
             return node;
           };
+          const sw = color => { const s = el("i", { className: "sw" }); s.style.background = color; return s; };
           const fmt = n => n.toLocaleString();
-          const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? "" : "s"}`;
+          const plural = (n, word, many = word + "s") => `${fmt(n)} ${n === 1 ? word : many}`;
 
-          // header and tiles
-          document.getElementById("meta").append(
-            "Scanned ", ...data.roots.flatMap((r, i) => [i ? ", " : "", el("code", { textContent: r })]),
-            ` on ${data.generated}`);
-          const clean = data.albums - data.problemAlbums.length;
-          const pct = data.albums ? Math.round(clean * 100 / data.albums) : 100;
-          const tile = (value, label, cls = "") => el("div", { className: `tile ${cls}` }, el("b", { textContent: value }), el("small", { textContent: label }));
-          document.getElementById("tiles").append(
-            tile(fmt(data.tracks), "tracks"),
-            tile(fmt(data.albums), "albums"),
-            tile(fmt(data.problemAlbums.length), "albums to look at", "bad"),
-            tile(`${pct}%`, "albums look good", "good"));
+          let active = null, limit = 60;
 
-          // counts per check
+          // Albums ticked off as done are remembered in this browser.
+          const storeKey = "hivecheck-done:" + data.roots.join("|");
+          let done = new Set();
+          try { done = new Set(JSON.parse(localStorage.getItem(storeKey) || "[]")); } catch { /* storage unavailable */ }
+          const saveDone = () => { try { localStorage.setItem(storeKey, JSON.stringify([...done])); } catch { /* ignore */ } };
+          const keyOf = a => `${a.folder}\n${a.artist}\n${a.name}`;
+
+          $("heading").textContent = data.roots.join(", ");
+          const lede = $("lede");
+          lede.append(`${plural(data.tracks, "track")} in ${plural(data.albums, "album")}. `);
+          lede.append(el("strong", { textContent: data.problemAlbums.length
+            ? `${fmt(data.problemAlbums.length)} ${data.problemAlbums.length === 1 ? "needs" : "need"} a look.`
+            : "Nothing needs fixing." }));
+          lede.append(` Checked ${data.generated}.`);
+
+          // The shelf
+          const spines = $("spines");
+          const shade = s => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return "c" + (h % 4); };
+          const frag = document.createDocumentFragment();
+          for (const [artist, name, tracks, worst, idx] of data.shelf) {
+            const spine = el("span", { className: `spine ${worst || shade(artist + name)}${idx >= 0 ? " has" : ""}`,
+              title: `${artist}: ${name}${worst ? "" : " (nothing to fix)"}` });
+            spine.style.setProperty("--w", 2 + Math.min(Math.max(tracks, 1), 7));
+            spine.dataset.idx = idx;
+            frag.append(spine);
+          }
+          spines.append(frag);
+          spines.addEventListener("click", e => {
+            const idx = Number(e.target.dataset?.idx ?? -1);
+            if (idx < 0) return;
+            const album = data.problemAlbums[idx];
+            for (const s of spines.querySelectorAll(".found")) s.classList.remove("found");
+            e.target.classList.add("found");
+            if (album.rank === 2) $("showNotes").checked = true;
+            active = null; limit = 60;
+            $("search").value = album.name;
+            render();
+            $("count").scrollIntoView({ behavior: "smooth", block: "start" });
+          });
+
+          const tally = { error: 0, warning: 0, info: 0 };
+          for (const entry of data.shelf) if (entry[3]) tally[entry[3]]++;
+          const clean = data.shelf.length - tally.error - tally.warning - tally.info;
+          $("key").append(
+            el("div", {},
+              el("span", {}, sw(colorVar.error), `Has a problem (${fmt(tally.error)})`),
+              el("span", {}, sw(colorVar.warning), `Worth fixing (${fmt(tally.warning)})`),
+              el("span", {}, sw("#6f7b88"), `Heads-ups only (${fmt(tally.info)})`),
+              el("span", {}, sw("#3f4750"), `Nothing to fix (${fmt(clean)})`)),
+            el("div", { textContent: "Every album, A to Z. Wider spines have more tracks. Click a colored one to find it." }));
+
+          // Filters
           const counts = {};
           for (const a of data.problemAlbums) for (const id of new Set(a.issues.map(i => i.check))) counts[id] = (counts[id] || 0) + 1;
-          const rank = { error: 0, warning: 1, info: 2 };
-          const found = data.checks.filter(c => counts[c.id]).sort((a, b) => rank[a.severity] - rank[b.severity] || counts[b.id] - counts[a.id]);
-
-          let activeCheck = null, limit = 60;
-          const chipBox = document.getElementById("checks");
-          if (!found.length) chipBox.append(el("span", { textContent: "Nothing! Every album looks good." }));
-          for (const c of found) {
-            const chip = el("button", { className: "chip", type: "button", title: c.label },
-              el("span", { className: `dot ${c.severity}` }), c.title, el("span", { className: "n", textContent: fmt(counts[c.id]) }));
-            chip.setAttribute("aria-pressed", "false");
-            chip.addEventListener("click", () => {
-              activeCheck = activeCheck === c.id ? null : c.id;
-              for (const other of chipBox.children) other.setAttribute("aria-pressed", "false");
-              if (activeCheck) chip.setAttribute("aria-pressed", "true");
-              limit = 60; render();
-            });
-            chipBox.append(chip);
+          const buttons = [$("all")];
+          for (const sev of ["error", "warning", "info"]) {
+            const found = data.checks.filter(c => c.severity === sev && counts[c.id]).sort((a, b) => counts[b.id] - counts[a.id]);
+            if (!found.length) continue;
+            const list = el("ul");
+            for (const c of found) {
+              const b = el("button", { className: "pick", type: "button" },
+                el("span", { textContent: c.title }), el("span", { className: "n", textContent: fmt(counts[c.id]) }));
+              b.dataset.check = c.id;
+              b.setAttribute("aria-pressed", "false");
+              buttons.push(b);
+              list.append(el("li", {}, b));
+            }
+            $("groups").append(el("div", { className: `group g-${sev}` }, el("h3", {}, sw(colorVar[sev]), groupNames[sev]), list));
           }
-
-          // how-to-fix list
-          const fixes = document.getElementById("fixes");
-          for (const c of found) {
-            fixes.append(el("dt", { id: `fix-${c.id}` }, el("span", { className: `dot ${c.severity}` }), c.title),
-              el("dd", { textContent: c.fix }));
-          }
+          for (const b of buttons) b.addEventListener("click", () => { active = b.dataset.check || null; limit = 60; render(); });
+          $("filterToggle").addEventListener("click", () => {
+            const open = $("filters").classList.toggle("open");
+            $("filterToggle").setAttribute("aria-expanded", String(open));
+          });
 
           const copy = async (text, button) => {
             try { await navigator.clipboard.writeText(text); }
@@ -239,73 +334,100 @@ module HiveCheck
               document.body.append(area); area.select(); document.execCommand("copy"); area.remove();
             }
             button.textContent = "Copied";
-            setTimeout(() => (button.textContent = "Copy path"), 1200);
+            setTimeout(() => (button.textContent = "Copy folder path"), 1400);
           };
 
-          const albumCard = album => {
-            const hideInfo = document.getElementById("hideInfo").checked;
-            const issues = album.issues.filter(i => !(hideInfo && checks[i.check].severity === "info") && (!activeCheck || i.check === activeCheck));
-            const bySeverity = { error: 0, warning: 0, info: 0 };
-            for (const i of album.issues) bySeverity[checks[i.check].severity]++;
-            const badges = el("div", { className: "badges" });
-            const words = { error: ["problem", "problems"], warning: ["to fix", "to fix"], info: ["heads-up", "heads-ups"] };
-            for (const sev of ["error", "warning", "info"]) {
-              const n = bySeverity[sev];
-              if (n) badges.append(el("span", { className: `badge ${sev}`, textContent: `${fmt(n)} ${words[sev][n === 1 ? 0 : 1]}` }));
-            }
-            const copyButton = el("button", { className: "copy", type: "button", textContent: "Copy path" });
-            copyButton.addEventListener("click", () => copy(album.folder, copyButton));
-            const list = el("div", { className: "issues" });
-            for (const issue of issues.sort((a, b) => rank[checks[a.check].severity] - rank[checks[b.check].severity])) {
+          const row = album => {
+            const showNotes = $("showNotes").checked;
+            const issues = album.issues
+              .filter(i => (showNotes || checks[i.check].severity !== "info") && (!active || i.check === active))
+              .sort((a, b) => rank[checks[a.check].severity] - rank[checks[b.check].severity]);
+            const worst = album.issues.map(i => checks[i.check].severity).sort((a, b) => rank[a] - rank[b])[0];
+            const key = keyOf(album);
+            const article = el("article", { className: `album ${worst}${done.has(key) ? " is-done" : ""}` });
+            const box = el("input", { type: "checkbox", checked: done.has(key) });
+            box.addEventListener("change", () => {
+              box.checked ? done.add(key) : done.delete(key);
+              saveDone();
+              article.classList.toggle("is-done", box.checked);
+              if ($("hideDone").checked) render(); else updateCount();
+            });
+            const list = el("ul", { className: "issues" });
+            for (const issue of issues) {
               const check = checks[issue.check];
-              const body = el("div", {},
-                el("b", { textContent: check.title }), " ",
-                el("span", { className: "msg", textContent: issue.message }),
-                el("a", { href: `#fix-${check.id}`, textContent: "how to fix" }));
+              const body = el("div", {}, el("strong", { textContent: check.title }), `. ${issue.message}`);
               if (issue.files.length) {
-                body.append(el("details", {},
-                  el("summary", { textContent: plural(issue.files.length, "file") }),
-                  el("ul", {}, ...issue.files.map(f => el("li", { className: "mono", textContent: f })))));
+                body.append(el("details", {}, el("summary", { textContent: plural(issue.files.length, "file") }),
+                  el("ul", {}, ...issue.files.map(f => el("li", { textContent: f })))));
               }
-              list.append(el("div", { className: "issue" }, el("span", { className: `dot ${check.severity}` }), body));
+              list.append(el("li", { className: check.severity }, body));
             }
-            return el("article", { className: "album" },
-              el("div", { className: "album-head" },
-                el("div", {}, el("div", { className: "album-title", textContent: album.name }),
-                  el("div", { className: "album-artist", textContent: `${album.artist} · ${plural(album.tracks, "track")}` })),
-                badges),
-              el("div", { className: "folder" }, el("code", { textContent: album.folder, title: album.folder }), copyButton),
-              list);
+            const copyButton = el("button", { className: "copy", type: "button", textContent: "Copy folder path" });
+            copyButton.addEventListener("click", () => copy(album.folder, copyButton));
+            article.append(
+              el("h3", { textContent: album.name }),
+              el("label", { className: "done" }, box, "Done"),
+              el("p", { className: "by", textContent: `${album.artist}, ${plural(album.tracks, "track")}` }),
+              list,
+              el("p", { className: "where" }, el("span", { textContent: album.folder, title: album.folder }), copyButton));
+            return article;
           };
 
-          const box = document.getElementById("albums");
-          const more = document.getElementById("more");
+          const relevant = a => a.issues.filter(i => $("showNotes").checked || checks[i.check].severity !== "info");
+          let shown = [];
+          const updateCount = () => {
+            const everything = data.problemAlbums.filter(a => relevant(a).length);
+            const doneCount = everything.filter(a => done.has(keyOf(a))).length;
+            $("count").textContent = shown.length
+              ? `Showing ${fmt(Math.min(limit, shown.length))} of ${plural(shown.length, "album")}.` + (doneCount ? ` ${fmt(doneCount)} marked done.` : "")
+              : "";
+          };
+
           const render = () => {
-            const query = document.getElementById("search").value.trim().toLowerCase();
-            const hideInfo = document.getElementById("hideInfo").checked;
-            const sort = document.getElementById("sort").value;
-            let list = data.problemAlbums.filter(a => {
-              const relevant = a.issues.filter(i => !(hideInfo && checks[i.check].severity === "info"));
-              if (!relevant.length) return false;
-              if (activeCheck && !relevant.some(i => i.check === activeCheck)) return false;
+            const query = $("search").value.trim().toLowerCase();
+            const showNotes = $("showNotes").checked;
+            const hideDone = $("hideDone").checked;
+            if (!showNotes && active && checks[active].severity === "info") active = null;
+            for (const b of buttons) b.setAttribute("aria-pressed", String((b.dataset.check || null) === active));
+            for (const g of document.querySelectorAll(".g-info")) g.hidden = !showNotes;
+            if (!query) for (const s of spines.querySelectorAll(".found")) s.classList.remove("found");
+
+            const everything = data.problemAlbums.filter(a => relevant(a).length);
+            $("allCount").textContent = fmt(everything.length);
+            shown = everything.filter(a => {
+              if (active && !relevant(a).some(i => i.check === active)) return false;
+              if (hideDone && done.has(keyOf(a))) return false;
               return !query || `${a.artist} ${a.name} ${a.folder}`.toLowerCase().includes(query);
             });
             const byName = (a, b) => a.artist.localeCompare(b.artist) || a.name.localeCompare(b.name);
-            if (sort === "artist") list.sort(byName);
-            else if (sort === "issues") list.sort((a, b) => b.issues.length - a.issues.length || byName(a, b));
-            else list.sort((a, b) => a.rank - b.rank || b.issues.length - a.issues.length || byName(a, b));
+            const sort = $("sort").value;
+            if (sort === "artist") shown.sort(byName);
+            else if (sort === "issues") shown.sort((a, b) => b.issues.length - a.issues.length || byName(a, b));
+            else shown.sort((a, b) => a.rank - b.rank || b.issues.length - a.issues.length || byName(a, b));
 
-            box.replaceChildren(...list.slice(0, limit).map(albumCard));
-            if (!list.length) box.append(el("div", { className: "empty", textContent: data.problemAlbums.length ? "No albums match." : "Nothing to fix. Your library looks great!" }));
-            document.getElementById("count").textContent = list.length ? `Showing ${fmt(Math.min(limit, list.length))} of ${plural(list.length, "album")}` : "";
-            more.hidden = list.length <= limit;
+            $("albums").replaceChildren(...shown.slice(0, limit).map(row));
+            if (!shown.length) {
+              $("albums").append(el("p", { className: "empty", textContent: data.problemAlbums.length
+                ? "No albums match. Clear the search or pick another filter."
+                : "Every album looks good. Nothing to fix." }));
+            }
+            $("more").hidden = shown.length <= limit;
+            updateCount();
+
+            $("filterToggle").textContent = active ? `Filter and sort (showing ${checks[active].title.toLowerCase()})` : "Filter and sort";
+            $("tip").replaceChildren(...(active
+              ? [el("p", { className: "tip" }, el("strong", { textContent: "How to fix it" }), checks[active].fix)]
+              : []));
           };
-          more.addEventListener("click", () => { limit += 120; render(); });
-          for (const id of ["search", "sort", "hideInfo"]) document.getElementById(id).addEventListener("input", () => { limit = 60; render(); });
+
+          $("more").addEventListener("click", () => { limit += 120; render(); });
+          $("search").addEventListener("input", () => { limit = 60; render(); });
+          for (const id of ["showNotes", "hideDone", "sort"]) $(id).addEventListener("change", () => { limit = 60; render(); });
 
           const skipped = Object.entries(data.unsupported).map(([ext, n]) => `.${ext} (${fmt(n)})`).join(", ");
-          document.getElementById("footer").textContent =
-            `HiveCheck ${data.version} · scanned in ${data.seconds}s` + (skipped ? ` · skipped formats it can't read yet: ${skipped}` : "");
+          $("footer").textContent = `HiveCheck ${data.version}. The scan took ${plural(data.seconds, "second")}.` +
+            (skipped ? ` Skipped files in formats it can't read yet: ${skipped}.` : "") +
+            " HiveCheck only reads your files. It never changes them.";
           render();
         })();
         </script>
