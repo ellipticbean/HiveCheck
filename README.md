@@ -36,7 +36,7 @@ It reads **MP3, FLAC, M4A (AAC/ALAC), Ogg Vorbis, Opus, WAV and WMA**. It counts
 ## Install (Windows)
 
 1. **Install Ruby** from [rubyinstaller.org](https://rubyinstaller.org). Any **Ruby 3.x (x64)** installer works, with or without the Devkit, because HiveCheck needs nothing extra. Keep **"Add Ruby executables to your PATH"** ticked.
-2. **Download HiveCheck** and unzip it anywhere.
+2. **[Download HiveCheck](https://github.com/ellipticbean/HiveCheck/releases/latest)** (`HiveCheck.zip`) and unzip it anywhere.
 
 That's it. Nothing else to install: the one library HiveCheck uses ([wahwah](https://github.com/aidewoode/wahwah), for reading tags) is included.
 
